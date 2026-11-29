@@ -7,49 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+## [0.1.0b1] - 2026-11-29
 
-- `pointer_from_model(model_or_cls, *, resolver=None) -> _ModelPath` — a type-safe builder that produces `JsonPointer` values by navigating Pydantic model fields via attribute access (`pointer_from_model(User).address.city`), list indexing (`[0]`), and raw token escape (`/ "token"`). Accepts both model classes and instances; for Union disambiguation, narrow with `isinstance` and re-enter on the narrowed value. Respects the same `FieldResolver` policies as `resolve()`.
-- `pydantic_jsonpointer.mypy_plugin` — a mypy plugin that validates `pointer_from_model` chains at static-analysis time. Registers unknown-field access as `[attr-defined]` errors and validates chained `.attr` access at every depth. Enable it in `mypy.ini` / `pyproject.toml` via `plugins = pydantic_jsonpointer.mypy_plugin`.
-- Mypy plugin now validates chained `.attr` access at every depth, not only the first. `pointer_from_model(M).a.b.c.typo` errors against the correct nested model.
-- Explicit `.__getitem__(0)` and implicit `[0]` forms are both fully validated: `pointer_from_model(Order).items[0].typo` errors against the item model.
-- Plugin emits an error on ambiguous BaseModel Union fields guiding users to `isinstance` narrowing.
-- Optional `ContainerAdapter.is_value_frozen(value) -> bool` hook. A second freeze-taint source complementing `is_step_frozen` that propagates immutability across `unwrap` chains, fixing transitive freezing for `RootModel` containers declared with `ConfigDict(frozen=True)` or `Field(frozen=True)` on `root`. The hook lives outside the runtime-checkable Protocol surface (probed via `getattr` in the walker), so adapters written against the canonical 8-method contract keep working unchanged.
-
-### Changed (breaking)
-
-- Removed runtime instance-based Union disambiguation from `pointer_from_model`. Previously, passing a model *instance* let `_ModelPath` peek at runtime values to resolve ambiguous Union fields through the chain. Now the chain raises `AttributeError` for ambiguous Unions regardless of class-vs-instance entry. **Migration:** narrow with `isinstance` and re-enter on the narrowed value:
-  ```python
-  # Before
-  ptr = pointer_from_model(event).payload.body
-  # After
-  if isinstance(event.payload, JsonBody):
-      ptr = pointer_from_model(event.payload).body
-  ```
-
-### Removed
-
-- `_unwrap_root_instance` (internal); `_instance` field on `_ModelPath`; `_MISSING` sentinel.
-
-### Fixed
-
-- Frozen `RootModel` (whole-model `ConfigDict(frozen=True)` or `Field(frozen=True)` on `root`) now correctly taints descendants reached via `unwrap`; previously inner-element writes silently succeeded.
-- `AdapterNotFoundError` raised during traversal now includes the pointer prefix that reached the un-adaptable value (e.g. `... at pointer '/items/0/payload'`), matching the spec's edge-case matrix. The empty-pointer case at the root reports `at pointer ''`.
-- `resolve(doc, JsonPointer("")).get()` returns the caller's original document — including `RootModel` instances and scalars — instead of the unwrapped inner value. Resolving an empty pointer on a scalar (e.g. `resolve(42, JsonPointer(""))`) no longer raises `AdapterNotFoundError`; a no-op sentinel adapter satisfies the dataclass shape without ever being invoked. Resolving a non-empty pointer on a scalar still raises `AdapterNotFoundError`, now with the empty-pointer prefix.
-
-## [0.1.0b1]
+First release.
 
 ### Added
 
 - `Ptr` live cursor (frozen `@dataclass`, slotted) with `pointer` / `parent` / `key` / `is_root` / `is_frozen` properties; reads via `get()` / `try_get(default=...)` / `exists()`; mutations via `set` / `add` / `remove`. Root and frozen-target writes raise `RootRebindError` / `ImmutableTargetError` before the adapter call.
-- `resolve(doc, pointer, *, resolver=None) -> Ptr` plus `get_value` / `set_value` / `add_value` / `remove_value` convenience helpers, all accepting the per-call `resolver` kwarg.
+- `resolve(doc, pointer, *, resolver=None) -> Ptr` plus `get_value` / `set_value` / `add_value` / `remove_value` convenience helpers, all accepting the per-call `resolver` kwarg. `resolve(doc, JsonPointer("")).get()` returns the caller's original document, including `RootModel` instances and scalars, rather than the unwrapped inner value; resolving a non-empty pointer on a scalar raises `AdapterNotFoundError`.
+- `pointer_from_model(model_or_cls, *, resolver=None) -> _ModelPath` — a type-safe builder that produces `JsonPointer` values by navigating Pydantic model fields via attribute access (`pointer_from_model(User).address.city`), list indexing (`[0]`), and raw token escape (`/ "token"`). Accepts both model classes and instances; for Union disambiguation, narrow with `isinstance` and re-enter on the narrowed value (ambiguous Unions raise `AttributeError`). Respects the same `FieldResolver` policies as `resolve()`.
+- `pydantic_jsonpointer.mypy_plugin` — a mypy plugin that validates `pointer_from_model` chains at static-analysis time. Unknown-field access is reported as `[attr-defined]` at every depth (`pointer_from_model(M).a.b.c.typo` errors against the correct nested model); explicit `.__getitem__(0)` and implicit `[0]` are both validated (`pointer_from_model(Order).items[0].typo` errors against the item model); ambiguous BaseModel Union fields get an error that points to `isinstance` narrowing. Enable it in `mypy.ini` / `pyproject.toml` via `plugins = pydantic_jsonpointer.mypy_plugin`.
 - `ContainerAdapter` runtime-checkable Protocol with eight methods, plus `register(cls, adapter, *, override=False)` and `adapter_for(value, *, resolver=None)` for pluggable container types. `adapter_for` walks `type(value).__mro__` and, when a non-None `resolver` is supplied, returns a per-call `BaseModelAdapter(resolver=resolver)` without mutating the registry.
+- Optional `ContainerAdapter.is_value_frozen(value) -> bool` hook. A second freeze-taint source complementing `is_step_frozen` that propagates immutability across `unwrap` chains. The hook lives outside the runtime-checkable Protocol surface (probed via `getattr` in the walker), so adapters written against the canonical 8-method contract work unchanged.
 - Built-in `DictAdapter` and `ListAdapter` auto-registered for `dict` and `list`. `ListAdapter` enforces RFC 6901 array-index shape: ASCII decimal digits only (non-ASCII Unicode decimals are rejected), no leading zero except single `"0"`, plus the `"-"` tail token; index methods reject `bool` keys.
 - First-class Pydantic integration: `BaseModelAdapter` auto-registered against `pydantic.BaseModel` at package import (idempotent, so `importlib.reload` is safe). `FieldResolver` Protocol with three shipped policies — `ByAttribute`, `BySerializationAlias` (default), `ByValidationAlias` (handles `AliasChoices` and `AliasPath`).
 - `RootModel` auto-unwrap via `_unwrap_to_fixed_point` (handles nested `RootModel`s). A depth cap of 64 prevents a misbehaving adapter from wedging traversal into an infinite loop; chains that fail to converge raise `PointerError`.
-- Transitive frozen-field enforcement: `Field(frozen=True)` and `ConfigDict(frozen=True)` taint every descendant `Ptr` in the resolution path; writes raise `ImmutableTargetError`.
-- Six-class error hierarchy with intentional multiple inheritance under stdlib types: `PointerError(Exception)`, `PointerNotFoundError(PointerError, KeyError)`, `AdapterNotFoundError(PointerError, TypeError)`, `InvalidTokenError(PointerError, ValueError)`, `RootRebindError(PointerError)`, `ImmutableTargetError(PointerError)`.
-- Public `__all__` enumerating 21 names re-exported from `pydantic_jsonpointer`.
+- Transitive frozen-field enforcement: `Field(frozen=True)` and `ConfigDict(frozen=True)` taint every descendant `Ptr` in the resolution path; writes raise `ImmutableTargetError`. This includes frozen `RootModel`s (whole-model `ConfigDict(frozen=True)` or `Field(frozen=True)` on `root`), whose descendants reached via `unwrap` are frozen too.
+- Six-class error hierarchy with intentional multiple inheritance under stdlib types: `PointerError(Exception)`, `PointerNotFoundError(PointerError, KeyError)`, `AdapterNotFoundError(PointerError, TypeError)`, `InvalidTokenError(PointerError, ValueError)`, `RootRebindError(PointerError)`, `ImmutableTargetError(PointerError)`. `AdapterNotFoundError` raised during traversal names the pointer prefix that reached the un-adaptable value (e.g. `... at pointer '/items/0/payload'`; `at pointer ''` at the root).
+- Public `__all__` enumerating 22 names re-exported from `pydantic_jsonpointer`.
 
 ### Changed
 
