@@ -643,6 +643,8 @@ def test_public_package_exports_full_surface() -> None:
         "BySerializationAlias",
         "ByValidationAlias",
         "BaseModelAdapter",
+        "is_model_class_frozen",
+        "is_field_frozen",
         "PointerError",
         "PointerNotFoundError",
         "AdapterNotFoundError",

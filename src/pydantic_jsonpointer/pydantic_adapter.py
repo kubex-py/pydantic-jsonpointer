@@ -4,6 +4,8 @@ Provides:
 - FieldResolver Protocol: maps RFC 6901 tokens <-> Python attribute names
 - Three shipped resolvers: ByAttribute, BySerializationAlias, ByValidationAlias
 - BaseModelAdapter: ContainerAdapter for pydantic.BaseModel instances
+- is_model_class_frozen / is_field_frozen: class-level freeze predicates whose
+  rule BaseModelAdapter's freeze hooks apply, usable without an instance
 
 ``BaseModelAdapter`` is auto-registered against ``pydantic.BaseModel`` in
 ``pydantic_jsonpointer/__init__.py``; importing *this* module alone has no
@@ -197,6 +199,55 @@ def _annotation_accepts_none(model_cls: type[BaseModel], attr: str) -> bool:
     return False
 
 
+def is_model_class_frozen(cls: type[BaseModel]) -> bool:
+    """Return True if every instance of ``cls`` is frozen as a whole.
+
+    That is the case when ``cls`` has ``ConfigDict(frozen=True)``, or when it
+    is a ``RootModel`` subclass whose ``root`` field is ``Field(frozen=True)``.
+
+    This is the rule behind ``BaseModelAdapter.is_value_frozen``. It takes a
+    class rather than an instance, so callers that only know the model type
+    (for example, code that works on the JSON form of a model) can apply the
+    same rule.
+    """
+    if cls.model_config.get("frozen"):
+        return True
+    # For ``RootModel``, ``root`` is the sole field and the walker unwraps
+    # straight through it — there is no descent step at which the field's
+    # frozen flag could be observed. Surface it here so the unwrap chain
+    # propagates the taint to descendants.
+    if issubclass(cls, RootModel):
+        root_field = cls.model_fields.get("root")
+        if root_field is not None and root_field.frozen:
+            return True
+    return False
+
+
+def is_field_frozen(cls: type[BaseModel], attr: str) -> bool:
+    """Return True if the field ``attr`` of ``cls`` cannot be written.
+
+    That is the case when ``cls`` is frozen as a whole (see
+    ``is_model_class_frozen``) or the field is ``Field(frozen=True)``.
+    ``attr`` is the Python attribute name, not an alias. A name ``cls`` has
+    no field for returns False, unless ``cls`` is frozen as a whole.
+
+    This is the rule behind ``BaseModelAdapter.is_step_frozen``.
+    """
+    return is_model_class_frozen(cls) or _is_field_flag_frozen(cls, attr)
+
+
+def _is_field_flag_frozen(cls: type[BaseModel], attr: str) -> bool:
+    """Return True if ``attr`` is declared on ``cls`` with ``Field(frozen=True)``.
+
+    The per-field half of ``is_field_frozen``, without the whole-class check.
+    ``BaseModelAdapter.is_step_frozen`` pairs it with ``self.is_value_frozen``
+    so a subclass that overrides ``is_value_frozen`` also changes the
+    step-level answer.
+    """
+    field = cls.model_fields.get(attr)
+    return field is not None and bool(field.frozen)
+
+
 class BaseModelAdapter:
     """ContainerAdapter for ``pydantic.BaseModel`` instances.
 
@@ -311,23 +362,12 @@ class BaseModelAdapter:
         return ...
 
     def is_step_frozen(self, parent: BaseModel, key: int | str) -> bool:
-        if self.is_value_frozen(parent):
-            return True
-        field = type(parent).model_fields.get(str(key))
-        if field is None:
-            return False
-        return bool(field.frozen)
+        # Equivalent to ``is_field_frozen(type(parent), key)`` for this class,
+        # but the whole-model half goes through ``self.is_value_frozen`` so a
+        # subclass override of that hook governs both freeze answers.
+        return self.is_value_frozen(parent) or _is_field_flag_frozen(
+            type(parent), str(key)
+        )
 
     def is_value_frozen(self, value: BaseModel) -> bool:
-        model_cls = type(value)
-        if model_cls.model_config.get("frozen"):
-            return True
-        # For ``RootModel``, ``root`` is the sole field and the walker unwraps
-        # straight through it — there is no descent step at which the field's
-        # frozen flag could be observed. Surface it here so the unwrap chain
-        # propagates the taint to descendants.
-        if isinstance(value, RootModel):
-            root_field = model_cls.model_fields.get("root")
-            if root_field is not None and root_field.frozen:
-                return True
-        return False
+        return is_model_class_frozen(type(value))
