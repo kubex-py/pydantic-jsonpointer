@@ -4,8 +4,8 @@ Provides:
 - FieldResolver Protocol: maps RFC 6901 tokens <-> Python attribute names
 - Three shipped resolvers: ByAttribute, BySerializationAlias, ByValidationAlias
 - BaseModelAdapter: ContainerAdapter for pydantic.BaseModel instances
-- is_model_class_frozen / is_field_frozen: class-level freeze predicates that
-  BaseModelAdapter's freeze hooks delegate to, usable without an instance
+- is_model_class_frozen / is_field_frozen: class-level freeze predicates whose
+  rule BaseModelAdapter's freeze hooks apply, usable without an instance
 
 ``BaseModelAdapter`` is auto-registered against ``pydantic.BaseModel`` in
 ``pydantic_jsonpointer/__init__.py``; importing *this* module alone has no

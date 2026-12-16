@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `is_model_class_frozen(cls)` and `is_field_frozen(cls, attr)`: public, class-level freeze predicates exported from `pydantic_jsonpointer`. `BaseModelAdapter.is_value_frozen` and `BaseModelAdapter.is_step_frozen` now delegate to them, so code that has a model class but no instance (such as pydantic-jsonpatcher) can apply the same rule instead of restating it (#15).
+- `is_model_class_frozen(cls)` and `is_field_frozen(cls, attr)`: public, class-level freeze predicates exported from `pydantic_jsonpointer`. `BaseModelAdapter.is_value_frozen` and `BaseModelAdapter.is_step_frozen` now apply the same rule (`is_step_frozen` reaches the whole-model half through `self.is_value_frozen`, so a subclass that overrides `is_value_frozen` changes both hooks), so code that has a model class but no instance (such as pydantic-jsonpatcher) can apply the same rule instead of restating it (#15).
 
 ## [0.1.0b1] - 2026-11-29
 
