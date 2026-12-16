@@ -65,6 +65,46 @@ See [Field resolvers](field-resolvers.md) for the full alias-handling story. The
 - `unwrap` returns `value.root` for `RootModel` subclasses, otherwise `...`.
 - `remove` requires the field's annotation to accept `None` (checks `typing.Union`, `types.UnionType` origins, plus the degenerate `type(None)` case). The captured previous value is returned; the slot is set to `None`.
 
+### Class-level freeze helpers
+
+Both freeze hooks of `BaseModelAdapter` delegate to two public functions that take a model **class** instead of an instance. Use them when you know the model type but have no instance — for example, when working on the JSON form of a model:
+
+```python
+from pydantic import BaseModel, ConfigDict, Field, RootModel
+
+from pydantic_jsonpointer import is_field_frozen, is_model_class_frozen
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    name: str
+
+
+class User(BaseModel):
+    id: int = Field(frozen=True)
+    name: str
+
+
+class Tags(RootModel[list[str]]):
+    root: list[str] = Field(frozen=True)
+
+
+assert is_model_class_frozen(Settings)
+assert is_model_class_frozen(Tags)
+assert not is_model_class_frozen(User)
+
+assert is_field_frozen(User, "id")
+assert not is_field_frozen(User, "name")
+assert is_field_frozen(Settings, "name")  # every field of a frozen model
+```
+
+| Helper | True when | Used by |
+|---|---|---|
+| `is_model_class_frozen(cls)` | `ConfigDict(frozen=True)`, or a `RootModel` whose `root` is `Field(frozen=True)` | `BaseModelAdapter.is_value_frozen(value)` |
+| `is_field_frozen(cls, attr)` | `is_model_class_frozen(cls)`, or the field `attr` is `Field(frozen=True)` | `BaseModelAdapter.is_step_frozen(parent, key)` |
+
+`attr` is the Python attribute name, not an alias; map a token with a [field resolver](field-resolvers.md) first. A name the class has no field for returns `False`, unless the class is frozen as a whole.
+
 ## Writing a custom adapter
 
 Adapters that don't care about freezing or wrapping can return `...` from `unwrap`, `False` from `is_step_frozen`, and simply omit `is_value_frozen`.

@@ -440,6 +440,98 @@ def test_basemodel_is_value_frozen_false_for_rootmodel_without_frozen_root() -> 
     assert a.is_value_frozen(_OpenRoot([1, 2, 3])) is False
 
 
+# ---------- class-level freeze helpers -----------------------------------
+
+from pydantic_jsonpointer.pydantic_adapter import (  # noqa: E402
+    is_field_frozen,
+    is_model_class_frozen,
+)
+
+
+class _FrozenRootList(RootModel[list[int]]):
+    root: list[int] = Field(frozen=True)
+
+
+class _OpenRootList(RootModel[list[int]]):
+    pass
+
+
+class _FrozenConfigRoot(RootModel[list[int]]):
+    model_config = ConfigDict(frozen=True)
+
+
+def test_is_model_class_frozen_plain_model() -> None:
+    assert is_model_class_frozen(_Doc) is False
+
+
+def test_is_model_class_frozen_field_level_freeze_is_not_class_freeze() -> None:
+    assert is_model_class_frozen(_FrozenField) is False
+
+
+def test_is_model_class_frozen_config_frozen() -> None:
+    assert is_model_class_frozen(_FrozenWhole) is True
+
+
+def test_is_model_class_frozen_rootmodel_with_frozen_root() -> None:
+    assert is_model_class_frozen(_FrozenRootList) is True
+
+
+def test_is_model_class_frozen_rootmodel_with_frozen_config() -> None:
+    assert is_model_class_frozen(_FrozenConfigRoot) is True
+
+
+def test_is_model_class_frozen_rootmodel_open() -> None:
+    assert is_model_class_frozen(_OpenRootList) is False
+
+
+def test_is_model_class_frozen_inherits_frozen_config() -> None:
+    class _Child(_FrozenWhole):
+        z: int = 3
+
+    assert is_model_class_frozen(_Child) is True
+
+
+def test_is_field_frozen_field_level() -> None:
+    assert is_field_frozen(_FrozenField, "locked") is True
+    assert is_field_frozen(_FrozenField, "free") is False
+
+
+def test_is_field_frozen_every_field_of_frozen_model() -> None:
+    assert is_field_frozen(_FrozenWhole, "x") is True
+    assert is_field_frozen(_FrozenWhole, "y") is True
+
+
+def test_is_field_frozen_rootmodel_root() -> None:
+    assert is_field_frozen(_FrozenRootList, "root") is True
+    assert is_field_frozen(_OpenRootList, "root") is False
+
+
+def test_is_field_frozen_unknown_attr() -> None:
+    assert is_field_frozen(_Doc, "missing") is False
+    # A frozen class freezes every name, declared or not.
+    assert is_field_frozen(_FrozenWhole, "missing") is True
+
+
+def test_is_field_frozen_takes_attribute_name_not_alias() -> None:
+    class _AliasedFrozen(BaseModel):
+        user_id: int = Field(default=1, alias="userId", frozen=True)
+
+    assert is_field_frozen(_AliasedFrozen, "user_id") is True
+    assert is_field_frozen(_AliasedFrozen, "userId") is False
+
+
+@pytest.mark.parametrize(
+    "model",
+    [_Doc(), _FrozenField(), _FrozenWhole(), _FrozenRootList([1]), _OpenRootList([1])],
+)
+def test_adapter_freeze_hooks_delegate_to_class_helpers(model: BaseModel) -> None:
+    a = BaseModelAdapter()
+    cls = type(model)
+    assert a.is_value_frozen(model) is is_model_class_frozen(cls)
+    for attr in [*cls.model_fields, "missing"]:
+        assert a.is_step_frozen(model, attr) is is_field_frozen(cls, attr)
+
+
 # ---------- model_construct: partially-built instances --------------------
 
 

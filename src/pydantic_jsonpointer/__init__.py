@@ -23,6 +23,8 @@ from .pydantic_adapter import (
     BySerializationAlias,
     ByValidationAlias,
     FieldResolver,
+    is_field_frozen,
+    is_model_class_frozen,
 )
 from .traversal import (
     Ptr,
@@ -53,6 +55,8 @@ __all__ = [
     "BySerializationAlias",
     "ByValidationAlias",
     "BaseModelAdapter",
+    "is_model_class_frozen",
+    "is_field_frozen",
     "PointerError",
     "PointerNotFoundError",
     "AdapterNotFoundError",
