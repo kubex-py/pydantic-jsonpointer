@@ -67,7 +67,7 @@ See [Field resolvers](field-resolvers.md) for the full alias-handling story. The
 
 ### Class-level freeze helpers
 
-Both freeze hooks of `BaseModelAdapter` delegate to two public functions that take a model **class** instead of an instance. Use them when you know the model type but have no instance — for example, when working on the JSON form of a model:
+Both freeze hooks of `BaseModelAdapter` apply the rule of two public functions that take a model **class** instead of an instance. (`is_step_frozen` reaches the whole-model half through `self.is_value_frozen`, so a subclass that overrides `is_value_frozen` changes both hooks.) Use them when you know the model type but have no instance — for example, when working on the JSON form of a model:
 
 ```python
 from pydantic import BaseModel, ConfigDict, Field, RootModel

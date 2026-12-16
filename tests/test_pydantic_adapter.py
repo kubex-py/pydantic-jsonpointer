@@ -532,6 +532,30 @@ def test_adapter_freeze_hooks_delegate_to_class_helpers(model: BaseModel) -> Non
         assert a.is_step_frozen(model, attr) is is_field_frozen(cls, attr)
 
 
+def test_is_step_frozen_honours_subclass_that_loosens_is_value_frozen() -> None:
+    class _NeverWholeFrozen(BaseModelAdapter):
+        def is_value_frozen(self, value: BaseModel) -> bool:
+            return False
+
+    a = _NeverWholeFrozen()
+    # The class-level freeze no longer applies through the override...
+    assert a.is_step_frozen(_FrozenWhole(), "x") is False
+    # ...but a per-field Field(frozen=True) still does.
+    assert a.is_step_frozen(_FrozenField(), "locked") is True
+    assert a.is_step_frozen(_FrozenField(), "free") is False
+
+
+def test_is_step_frozen_honours_subclass_that_tightens_is_value_frozen() -> None:
+    class _AlwaysWholeFrozen(BaseModelAdapter):
+        def is_value_frozen(self, value: BaseModel) -> bool:
+            return True
+
+    a = _AlwaysWholeFrozen()
+    assert a.is_step_frozen(_Doc(), "missing") is True
+    for attr in _FrozenField.model_fields:
+        assert a.is_step_frozen(_FrozenField(), attr) is True
+
+
 # ---------- model_construct: partially-built instances --------------------
 
 

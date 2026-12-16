@@ -233,12 +233,19 @@ def is_field_frozen(cls: type[BaseModel], attr: str) -> bool:
 
     This is the rule behind ``BaseModelAdapter.is_step_frozen``.
     """
-    if is_model_class_frozen(cls):
-        return True
+    return is_model_class_frozen(cls) or _is_field_flag_frozen(cls, attr)
+
+
+def _is_field_flag_frozen(cls: type[BaseModel], attr: str) -> bool:
+    """Return True if ``attr`` is declared on ``cls`` with ``Field(frozen=True)``.
+
+    The per-field half of ``is_field_frozen``, without the whole-class check.
+    ``BaseModelAdapter.is_step_frozen`` pairs it with ``self.is_value_frozen``
+    so a subclass that overrides ``is_value_frozen`` also changes the
+    step-level answer.
+    """
     field = cls.model_fields.get(attr)
-    if field is None:
-        return False
-    return bool(field.frozen)
+    return field is not None and bool(field.frozen)
 
 
 class BaseModelAdapter:
@@ -355,7 +362,12 @@ class BaseModelAdapter:
         return ...
 
     def is_step_frozen(self, parent: BaseModel, key: int | str) -> bool:
-        return is_field_frozen(type(parent), str(key))
+        # Equivalent to ``is_field_frozen(type(parent), key)`` for this class,
+        # but the whole-model half goes through ``self.is_value_frozen`` so a
+        # subclass override of that hook governs both freeze answers.
+        return self.is_value_frozen(parent) or _is_field_flag_frozen(
+            type(parent), str(key)
+        )
 
     def is_value_frozen(self, value: BaseModel) -> bool:
         return is_model_class_frozen(type(value))
