@@ -33,6 +33,7 @@ from .traversal import (
     remove_value,
     resolve,
     set_value,
+    walk,
 )
 from .types import JsonPointer
 
@@ -43,6 +44,7 @@ __all__ = [
     "pointer_from_model",
     "Ptr",
     "resolve",
+    "walk",
     "get_value",
     "set_value",
     "add_value",

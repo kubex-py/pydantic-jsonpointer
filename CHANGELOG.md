@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `is_model_class_frozen(cls)` and `is_field_frozen(cls, attr)`: public, class-level freeze predicates exported from `pydantic_jsonpointer`. `BaseModelAdapter.is_value_frozen` and `BaseModelAdapter.is_step_frozen` now apply the same rule (`is_step_frozen` reaches the whole-model half through `self.is_value_frozen`, so a subclass that overrides `is_value_frozen` changes both hooks), so code that has a model class but no instance (such as pydantic-jsonpatcher) can apply the same rule instead of restating it (#15).
+- `walk(doc, pointer, *, resolver=None) -> Iterator[Ptr]`: the per-step form of `resolve`, exported from `pydantic_jsonpointer`. It yields the root `Ptr`, then one `Ptr` per token, each with its container, resolved key and accumulated freeze taint; `resolve` returns its last `Ptr`. Callers that need every step of a path (such as pydantic-jsonpatcher) no longer have to parse tokens themselves (#18).
+
+### Changed
+
+- The per-step walker (previously the private `_iter_resolve`, now `walk`) yields each step's `Ptr` before descending into it. When a non-final slot is missing, its `Ptr` is now yielded (with `exists() == False`) before `PointerNotFoundError` is raised, and changes made to the document between steps are seen by the rest of the walk. `resolve` and the helpers raise the same errors as before.
 
 ## [0.1.0b1] - 2026-11-29
 
