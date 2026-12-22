@@ -11,6 +11,7 @@ from pydantic_jsonpointer.errors import (
     AdapterNotFoundError,
     ImmutableTargetError,
     InvalidTokenError,
+    PointerError,
     PointerNotFoundError,
     RootRebindError,
 )
@@ -21,6 +22,7 @@ from pydantic_jsonpointer.traversal import (
     remove_value,
     resolve,
     set_value,
+    walk,
 )
 
 
@@ -631,6 +633,7 @@ def test_public_package_exports_full_surface() -> None:
         "pointer_from_model",
         "Ptr",
         "resolve",
+        "walk",
         "get_value",
         "set_value",
         "add_value",
@@ -681,6 +684,7 @@ def test_public_imports_are_importable_by_name() -> None:
         remove_value,
         resolve,
         set_value,
+        walk,
     )
 
 
@@ -1482,3 +1486,137 @@ def test_remove_value_tuple_raises_immutable() -> None:
     doc = (1, 2, 3)
     with pytest.raises(ImmutableTargetError):
         remove_value(doc, JsonPointer("/0"))
+
+
+# ---------- walk: public per-step traversal (#18) ---------------------------
+
+
+def test_walk_yields_root_then_one_ptr_per_token() -> None:
+    doc = {"a": [{"b": 1}]}
+    steps = list(walk(doc, JsonPointer("/a/0/b")))
+    assert [str(p.pointer) for p in steps] == ["", "/a", "/a/0", "/a/0/b"]
+    assert [p.key for p in steps] == [None, "a", 0, "b"]
+    assert steps[0].is_root and steps[0].parent is doc
+    assert steps[1].parent is doc
+    assert steps[2].parent is doc["a"]
+    assert steps[3].parent is doc["a"][0]
+    assert steps[-1].get() == 1
+
+
+def test_walk_empty_pointer_yields_only_root() -> None:
+    doc = {"a": 1}
+    steps = list(walk(doc, JsonPointer("")))
+    assert len(steps) == 1
+    assert steps[0].is_root and steps[0].get() is doc
+
+
+def test_walk_last_step_equals_resolve() -> None:
+    doc = {"a": {"b": [1, 2]}}
+    for raw in ("", "/a", "/a/b", "/a/b/1", "/a/b/-", "/a/missing"):
+        p = JsonPointer(raw)
+        assert list(walk(doc, p))[-1] == resolve(doc, p)
+
+
+def test_walk_final_step_may_name_missing_slot_or_tail() -> None:
+    doc: dict[str, Any] = {"items": [1]}
+    tail = list(walk(doc, JsonPointer("/items/-")))[-1]
+    assert tail.key == "-" and not tail.exists()
+    missing = list(walk(doc, JsonPointer("/nope")))[-1]
+    assert missing.key == "nope" and not missing.exists()
+
+
+def test_walk_missing_intermediate_yields_slot_then_raises() -> None:
+    doc: dict[str, Any] = {"a": {}}
+    it = walk(doc, JsonPointer("/a/b/c"))
+    root, a, b = next(it), next(it), next(it)
+    assert b.key == "b" and not b.exists()
+    with pytest.raises(PointerNotFoundError):
+        next(it)
+    # Ptrs already yielded stay usable after the walk failed.
+    assert a.get() == {}
+    b.add({"c": 1})
+    assert root.get() == {"a": {"b": {"c": 1}}}
+
+
+def test_walk_invalid_token_raises_instead_of_yielding() -> None:
+    doc = {"items": [{"x": 1}]}
+    seen: list[str] = []
+    with pytest.raises(InvalidTokenError):
+        for ptr in walk(doc, JsonPointer("/items/\u0661/x")):
+            seen.append(str(ptr.pointer))
+    assert seen == ["", "/items"]
+
+
+def test_walk_non_container_intermediate_names_prefix() -> None:
+    doc = {"a": 5}
+    steps: list[Ptr] = []
+    with pytest.raises(AdapterNotFoundError, match="at pointer '/a'"):
+        steps.extend(walk(doc, JsonPointer("/a/b")))
+    assert [str(p.pointer) for p in steps] == ["", "/a"]
+
+
+def test_walk_errors_are_pointer_errors() -> None:
+    doc: dict[str, Any] = {"a": 5, "l": []}
+    for raw in ("/x/y", "/a/b", "/l/01/z"):
+        last: Ptr | None = None
+        with pytest.raises(PointerError):
+            for ptr in walk(doc, JsonPointer(raw)):
+                last = ptr
+        assert last is not None
+
+
+def test_walk_is_lazy_and_sees_changes_between_steps() -> None:
+    doc: dict[str, Any] = {"a": {"old": 1}}
+    it = walk(doc, JsonPointer("/a/new"))
+    next(it)
+    a = next(it)
+    # Replace the slot before the walk descends into it.
+    a.set({"new": 2})
+    last = next(it)
+    assert last.parent is doc["a"]
+    assert last.get() == 2
+
+
+def test_walk_stopping_early_does_not_touch_later_steps() -> None:
+    doc: dict[str, Any] = {"a": 5}
+    it = walk(doc, JsonPointer("/a/b/c"))
+    assert [str(next(it).pointer), str(next(it).pointer)] == ["", "/a"]
+    # Stopping here never descends into the int, so nothing raises.
+
+
+class _WalkInner(_BM):
+    v: int = 0
+
+
+class _WalkOuter(_BM):
+    free: _WalkInner = _F(default_factory=_WalkInner)
+    locked: _WalkInner = _F(default_factory=_WalkInner, frozen=True)
+
+
+def test_walk_carries_frozen_taint_per_step() -> None:
+    doc = _WalkOuter()
+    assert [p.is_frozen for p in walk(doc, JsonPointer("/free/v"))] == [
+        False,
+        False,
+        False,
+    ]
+    assert [p.is_frozen for p in walk(doc, JsonPointer("/locked/v"))] == [
+        False,
+        True,
+        True,
+    ]
+
+
+def test_walk_root_of_rootmodel_is_original_document() -> None:
+    doc = _IntList([1, 2])
+    root, first = list(walk(doc, JsonPointer("/0")))
+    assert root.parent is doc and root.get() is doc
+    assert first.parent is doc.root and first.get() == 1
+
+
+def test_walk_resolver_kwarg_applies_per_step() -> None:
+    from pydantic_jsonpointer import ByAttribute as _ByAttribute
+
+    doc = _AliasedM()
+    steps = list(walk(doc, JsonPointer("/user_name"), resolver=_ByAttribute()))
+    assert steps[-1].key == "user_name" and steps[-1].get() == "x"

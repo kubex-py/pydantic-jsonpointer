@@ -14,7 +14,7 @@ The traversal API walks a document one token at a time, dispatching to a `Contai
 | `_adapter` | the adapter selected for `_parent` |
 | `_frozen` | transitive freeze taint — see below |
 
-Public properties: `parent`, `key`, `is_root`, `is_frozen`. The constructor is private — `Ptr` instances are always produced by `_iter_resolve` (the single allocation point).
+Public properties: `parent`, `key`, `is_root`, `is_frozen`. The constructor is private — `Ptr` instances are always produced by `walk` (the single allocation point), directly or through `resolve`.
 
 ## `resolve` and the helpers
 
@@ -31,6 +31,46 @@ from pydantic_jsonpointer import resolve, get_value, set_value, add_value, remov
 | `remove_value(doc, p)` | `resolve(doc, p).remove()` |
 
 All five accept a `resolver=` keyword for Pydantic [field resolvers](field-resolvers.md).
+
+## Walking step by step
+
+`walk(doc, p)` yields a `Ptr` for every step of the path: first the root, then one per token. `resolve(doc, p)` is the last one.
+
+```python
+from pydantic_jsonpointer import JsonPointer, walk
+
+doc = {"a": [{"b": 1}]}
+for ptr in walk(doc, JsonPointer("/a/0/b")):
+    print(repr(str(ptr.pointer)), repr(ptr.key), ptr.is_frozen)
+# '' None False
+# '/a' 'a' False
+# '/a/0' 0 False
+# '/a/0/b' 'b' False
+```
+
+Each `Ptr` has the container the token applies to as `parent` and the adapter-resolved key as `key`, and `is_frozen` carries the [taint](#frozen-taint-propagation) so far. The tokens are read by the same rules as `resolve`, so you don't have to parse them yourself.
+
+The walk is lazy. Each `Ptr` is yielded before the walk descends into its slot, so changes you make to the document between steps are seen by the rest of the walk. The last `Ptr` is never read, so it can name a missing slot or `-`.
+
+Errors are raised at the step that hits them, and the `Ptr`s already yielded stay usable:
+
+| Problem at a non-final step | What happens |
+|---|---|
+| slot is missing | its `Ptr` is yielded (`exists()` is `False`), then the next step raises `PointerNotFoundError` |
+| token does not fit the container (e.g. `"01"` on a list) | `InvalidTokenError` instead of that step's `Ptr` |
+| value is not a container | `AdapterNotFoundError` naming the pointer prefix that reached it |
+
+All three are `PointerError`s. To stop quietly at the first one, catch `PointerError` around `next()` rather than around a whole `for` loop, which would also catch errors your loop body raises:
+
+```python
+it = walk(doc, pointer)
+while True:
+    try:
+        ptr = next(it)
+    except (StopIteration, PointerError):
+        break
+    ...  # use ptr
+```
 
 ## Reads
 

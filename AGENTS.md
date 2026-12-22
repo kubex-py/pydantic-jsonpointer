@@ -22,7 +22,7 @@ Bump `VERSION` in `src/pydantic_jsonpointer/__version__.py` — never in `pyproj
 
 - **`__init__.py` line 36** (`register(_BaseModel, BaseModelAdapter(), override=True)`) — must be preserved. It's a side-effect registration on import that makes pydantic traversal work out of the box.
 
-- **Never construct `Ptr` outside `_iter_resolve`.** The function is the single allocation point. Tests use private helpers (`_dict_ptr`, `_list_ptr`) for unit isolation but production code must go through `resolve()`.
+- **Never construct `Ptr` outside `walk`.** The function is the single allocation point. Tests use private helpers (`_dict_ptr`, `_list_ptr`) for unit isolation but production code must go through `resolve()`.
 
 - **`...` (Ellipsis) is the project-wide sentinel** for both "no unwrap" (`ContainerAdapter.unwrap`) and "no default" (`Ptr.try_get`). Do not add new sentinel concepts — reuse `...`.
 

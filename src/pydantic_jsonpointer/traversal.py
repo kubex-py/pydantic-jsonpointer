@@ -26,7 +26,8 @@ from .types import JsonPointer
 class Ptr:
     """A live cursor into a ``(parent, key)`` slot of a document.
 
-    ``Ptr`` instances are produced by ``resolve(doc, pointer)``. Reads and
+    ``Ptr`` instances are produced by ``walk(doc, pointer)`` and
+    ``resolve(doc, pointer)``. Reads and
     mutations always re-execute through ``_adapter``; the cursor does not
     cache the value at ``(_parent, _key)``.
     """
@@ -229,32 +230,49 @@ def _unwrap_to_fixed_point(value: Any, *, resolver: Any = None) -> tuple[Any, bo
     )
 
 
-def _iter_resolve(
+def walk(
     doc: Any,
     pointer: JsonPointer,
     *,
     resolver: Any = None,
 ) -> Iterator[Ptr]:
-    """Yield Ptrs along ``pointer`` against ``doc``.
+    """Yield the root Ptr, then one Ptr per token of ``pointer`` against ``doc``.
 
-    The sequence is: the root Ptr first, then one Ptr per token. For every
-    non-final token the value at ``(parent, key)`` is fetched and unwrapped
-    so the next iteration descends into the child container. The final Ptr
-    is yielded without fetching, so it may refer to a non-existent slot
-    (JSON-Patch ``add`` semantics, including the ``"-"`` array tail).
+    This is the per-step form of ``resolve``: ``resolve(doc, p)`` is the last
+    Ptr ``walk(doc, p)`` yields. The shape is stable public contract:
 
-    Private: not re-exported. Iteration shape may evolve; public callers go
-    through ``resolve`` or the convenience helpers.
+    - The first Ptr is always the root (pointer ``""``, ``key is None``,
+      ``parent is doc`` — the caller's original document, not an unwrapped
+      ``RootModel`` payload — and ``is_frozen is False``).
+    - Then exactly one Ptr per token, in order. The Ptr for token ``i`` has
+      ``pointer == JsonPointer.from_tokens(*pointer.tokens[: i + 1])``,
+      ``parent`` set to the (unwrapped) container the token applies to, and
+      ``key`` set to the adapter-resolved key (``int`` for lists, the
+      attribute name for models).
+    - ``is_frozen`` carries the freeze taint accumulated along the path.
 
-    The root Ptr is yielded with ``_parent=doc`` (the original document)
-    so ``get()`` returns exactly what the caller passed in, as the spec
-    mandates for the empty pointer. The unwrapped value is used only for
-    descent into child slots.
+    Each Ptr is yielded before the walk descends into its slot: the value at
+    a non-final step is fetched when the next Ptr is requested, so changes a
+    caller makes to the document between steps are seen by the rest of the
+    walk. The final Ptr is never fetched, so it may name a missing slot or
+    the ``"-"`` array tail (JSON-Patch ``add`` semantics).
 
-    ``AdapterNotFoundError`` raised by ``adapter_for`` is re-thrown with the
-    pointer prefix that reached the un-adaptable value, per the spec edge-case
-    matrix.
+    Errors are raised lazily, at the step that hits them, and Ptrs already
+    yielded stay usable:
+
+    - a missing non-final slot raises ``PointerNotFoundError`` when the Ptr
+      after it is requested; the last Ptr yielded is that slot, with
+      ``exists() == False``;
+    - a token that does not fit its container (e.g. ``"01"`` or ``"x"`` on a
+      list) raises ``InvalidTokenError`` instead of yielding its Ptr;
+    - a non-container in the middle of the path raises
+      ``AdapterNotFoundError`` naming the pointer prefix that reached it.
+
+    So a caller that wants to stop quietly at the first problem catches
+    ``PointerError`` around ``next()``. The optional ``resolver`` kwarg works
+    as for ``resolve``.
     """
+    # Single Ptr-allocation point: every Ptr comes from this generator.
     descent_value, frozen = _unwrap_to_fixed_point(doc, resolver=resolver)
     tokens = pointer.tokens
 
@@ -286,9 +304,8 @@ def _iter_resolve(
         key = adapter.resolve_token(value, token)
         step_frozen = frozen or adapter.is_step_frozen(value, key)
 
-        partial_pointer = JsonPointer.from_tokens(*tokens[: i + 1])
-        ptr = Ptr(
-            pointer=partial_pointer,
+        yield Ptr(
+            pointer=JsonPointer.from_tokens(*tokens[: i + 1]),
             _parent=value,
             _key=key,
             _adapter=adapter,
@@ -301,8 +318,6 @@ def _iter_resolve(
             )
             frozen = step_frozen or unwrap_frozen
 
-        yield ptr
-
 
 def resolve(doc: Any, pointer: JsonPointer, *, resolver: Any = None) -> Ptr:
     """Resolve ``pointer`` against ``doc`` and return a Ptr to the target slot.
@@ -311,13 +326,14 @@ def resolve(doc: Any, pointer: JsonPointer, *, resolver: Any = None) -> Ptr:
     a missing key, or for the array-tail ``"-"`` marker). For the empty
     pointer the root Ptr is returned. The optional ``resolver`` kwarg
     overrides the default ``BaseModelAdapter`` field-name policy for this
-    call only (no registry mutation).
+    call only (no registry mutation). Equivalent to the last Ptr of
+    ``walk(doc, pointer, resolver=resolver)``.
     """
     last: Ptr | None = None
-    for ptr in _iter_resolve(doc, pointer, resolver=resolver):
+    for ptr in walk(doc, pointer, resolver=resolver):
         last = ptr
     if last is None:
-        raise PointerError("internal: _iter_resolve yielded no Ptr")
+        raise PointerError("internal: walk yielded no Ptr")
     return last
 
 
